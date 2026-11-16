@@ -7,6 +7,19 @@ import HoldSaleModal from "./cart/HoldSaleModal";
 import HeldSalesModal from "./cart/HeldSalesModal";
 import toast from "react-hot-toast";
 import { useCustomers } from "../customerModule";
+import {
+  commitOfflineSale,
+  getLocalOfflineCart,
+  getOfflineAuthorization,
+  getOrCreateDeviceId,
+  removeLocalOfflineCartItem,
+  updateLocalOfflineCartItem,
+} from "../offline/offlineStore";
+
+function isServerUnavailable(error) {
+  const status = error?.response?.status;
+  return !error?.response || status >= 500;
+}
 
 function createIdempotencyUuid() {
   if (globalThis.crypto?.randomUUID) return globalThis.crypto.randomUUID();
@@ -50,9 +63,9 @@ function ReceiptModal({ receipt, onClose }) {
     BANK: "Bank Transfer",
     CHEQUE: "Cheque",
   };
-  
+
   // Get amount given and change from receipt - ensure they're numbers
-  const amountGiven = receipt.amount_given ? Number(receipt.amount_given) : totalPaid;
+  const amountGiven = receipt.amount_given != null ? Number(receipt.amount_given) : totalPaid;
   const changeGiven = receipt.change_given ? Number(receipt.change_given) : 0;
 
   const showCustomer =
@@ -68,15 +81,15 @@ function ReceiptModal({ receipt, onClose }) {
               size: 80mm auto;
               margin: 0;
             }
-            
+
             body * {
               visibility: hidden;
             }
-            
+
             .print-area, .print-area * {
               visibility: visible;
             }
-            
+
             .print-area {
               position: absolute;
               left: 0;
@@ -86,32 +99,32 @@ function ReceiptModal({ receipt, onClose }) {
               font-size: 12pt;
               line-height: 1.3;
             }
-            
+
             .no-print {
               display: none !important;
             }
-            
+
             /* Thermal printer optimizations */
             .print-area hr {
               border-top: 1px dashed #000;
               margin: 4px 0;
             }
-            
+
             .print-area table {
               width: 100%;
               font-size: 12pt;
             }
-            
+
             .print-area th, .print-area td {
               padding: 2px 0;
             }
-            
+
             /* Signature lines for printing */
             .signature-line {
               margin-top: 20px;
               margin-bottom: 10px;
             }
-            
+
             .signature-line .line {
               border-top: 1px dotted #000;
               width: 100%;
@@ -272,12 +285,17 @@ function ReceiptModal({ receipt, onClose }) {
                   <span>KES {amount.toFixed(2)}</span>
                 </div>
               ))}
-              
+              {payments.filter((payment) => payment.method === "MPESA" && payment.reference).map((payment, index) => (
+                <div key={"mpesa-ref-" + index} style={{ fontSize: 11, marginTop: 3 }}>
+                  M-Pesa Ref: {payment.reference}
+                </div>
+              ))}
+
               {/* AMOUNT GIVEN BY CUSTOMER */}
-              {amountGiven >0 &&(<div style={{ 
-                display: "flex", 
-                justifyContent: "space-between", 
-                fontSize: 12, 
+              {amountGiven >0 &&(<div style={{
+                display: "flex",
+                justifyContent: "space-between",
+                fontSize: 12,
                 marginTop: 8,
                 paddingTop: 6,
                 borderTop: "1px dotted #000"
@@ -286,13 +304,13 @@ function ReceiptModal({ receipt, onClose }) {
                 <span>KES {amountGiven.toFixed(2)}</span>
               </div>
               )}
-              
+
               {/* CHANGE TO RETURN */}
               {changeGiven > 0 && (
-                <div style={{ 
-                  display: "flex", 
-                  justifyContent: "space-between", 
-                  fontSize: 12, 
+                <div style={{
+                  display: "flex",
+                  justifyContent: "space-between",
+                  fontSize: 12,
                   fontWeight: 500,
                   marginTop: 6,
                   // padding: "6px 8px",
@@ -304,12 +322,12 @@ function ReceiptModal({ receipt, onClose }) {
                   <span>KES {changeGiven.toFixed(2)}</span>
                 </div>
               )}
-              
+
               <div style={{ display: "flex", justifyContent: "space-between", fontSize: 12, marginTop: 6 }}>
                 <span>Total Paid:</span>
                 <span>KES {totalPaid.toFixed(2)}</span>
               </div>
-              
+
               {receipt.status !== "PAID" && (
                 <div style={{ display: "flex", justifyContent: "space-between", fontSize: 12, fontWeight: 700, marginTop: 2 }}>
                   <span>Balance Due:</span>
@@ -329,19 +347,19 @@ function ReceiptModal({ receipt, onClose }) {
                 <div style={{ fontSize: 11, marginBottom: 16 }}>
                   I hereby acknowledge receipt of goods and agree to pay the balance as stated above.
                 </div>
-                
+
                 {/* Customer Signature */}
                 <div style={{ marginBottom: 20 }}>
                   <div style={{ fontSize: 11, marginBottom: 4 }}>Customer Signature: _______________________</div>
                   <div style={{ fontSize: 11, marginTop: 2 }}>Date: _________________</div>
                 </div>
-                
+
                 {/* Manager Signature */}
                 <div style={{ marginBottom: 20 }}>
                   <div style={{ fontSize: 11, marginBottom: 4 }}>Manager Signature: _______________________</div>
                   <div style={{ fontSize: 11, marginTop: 2 }}>Date: _________________</div>
                 </div>
-                
+
                 <div style={{ fontSize: 11, textAlign: "center", marginTop: 8, color: "#666" }}>
                   This is a legally binding agreement
                 </div>
@@ -1468,13 +1486,200 @@ function PaymentAttemptModal({ attempt, open, onClose, onRefresh, onRetry, check
   );
 }
 
+function OfflineCashCheckoutModal({
+  open, onClose, total, payments, setPayments,
+  cashReceived, setCashReceived, paymentMode, setPaymentMode,
+  customer, setCustomer, onConfirm, loading, message,
+}) {
+  if (!open) return null;
+  const saleTotal = Number(total || 0);
+  const toCents = (value) => Math.round((Number(value) || 0) * 100);
+  const totalPaidCents = payments.reduce((sum, payment) => sum + toCents(payment.amount), 0);
+  const cashAllocatedCents = payments
+    .filter((payment) => payment.method === "CASH")
+    .reduce((sum, payment) => sum + toCents(payment.amount), 0);
+  const cashTenderCents = cashAllocatedCents > 0 ? toCents(cashReceived) : 0;
+  const changeCents = Math.max(0, cashTenderCents - cashAllocatedCents);
+  const nonCashMethods = ["MPESA", "EQUITEL", "CARD", "BANK", "CHEQUE"];
+  const rowsValid = paymentMode === "CREDIT" || (
+    payments.length > 0 && payments.length <= 10 && payments.every((payment) => {
+      const amount = toCents(payment.amount);
+      if (!Number.isSafeInteger(amount) || amount <= 0) return false;
+      if (payment.method === "CASH") return true;
+      if (!nonCashMethods.includes(payment.method)) return false;
+      const reference = String(payment.reference || "").trim().toUpperCase();
+      return payment.method === "MPESA"
+        ? /^[A-Z0-9]{6,20}$/.test(reference)
+        : reference.length > 0 && reference.length <= 100;
+    })
+  );
+  const customerValid = paymentMode === "FULL" || (
+    Boolean(customer.name?.trim()) &&
+    Boolean(customer.phone?.trim()) &&
+    Boolean(customer.id_number?.trim())
+  );
+  const modeValid = paymentMode === "FULL"
+    ? totalPaidCents === toCents(saleTotal)
+    : paymentMode === "PARTIAL"
+      ? totalPaidCents > 0 && totalPaidCents < toCents(saleTotal)
+      : paymentMode === "CREDIT" && totalPaidCents === 0;
+  const cashValid = cashAllocatedCents === 0
+    ? cashTenderCents === 0 && changeCents === 0
+    : Number.isSafeInteger(cashTenderCents) && cashTenderCents >= cashAllocatedCents;
+  const valid = rowsValid && customerValid && modeValid && cashValid
+    && (paymentMode !== "CREDIT" || (cashTenderCents === 0 && changeCents === 0));
+
+  const applyPaymentRows = (nextPayments) => {
+    const previousCashCents = payments
+      .filter((payment) => payment.method === "CASH")
+      .reduce((sum, payment) => sum + toCents(payment.amount), 0);
+    const nextCashCents = nextPayments
+      .filter((payment) => payment.method === "CASH")
+      .reduce((sum, payment) => sum + toCents(payment.amount), 0);
+    const currentTenderCents = toCents(cashReceived);
+    if (
+      (previousCashCents > 0 && currentTenderCents === previousCashCents)
+      || (previousCashCents === 0 && currentTenderCents === 0 && nextCashCents > 0)
+    ) {
+      setCashReceived(nextCashCents > 0 ? (nextCashCents / 100).toFixed(2) : "");
+    }
+    setPayments(nextPayments);
+  };
+
+  const updatePayment = (index, patch) => {
+    applyPaymentRows(payments.map((payment, i) => i === index ? { ...payment, ...patch } : payment));
+  };
+  const removePayment = (index) => applyPaymentRows(payments.filter((_, i) => i !== index));
+
+  const changeMode = (mode) => {
+    setPaymentMode(mode);
+    setCashReceived("");
+    if (mode === "CREDIT") setPayments([]);
+    else if (payments.length === 0) {
+      setPayments([{ method: "CASH", amount: mode === "FULL" ? saleTotal.toFixed(2) : "", reference: "" }]);
+    } else if (mode === "FULL" && totalPaidCents === 0) {
+      setPayments([{ method: "CASH", amount: saleTotal.toFixed(2), reference: "" }]);
+    }
+  };
+
+  return (
+    <div style={{ position: "fixed", inset: 0, zIndex: 10001, background: "rgba(0,0,0,0.6)", display: "flex", alignItems: "center", justifyContent: "center", padding: 16 }}>
+      <div className="card" style={{ width: "100%", maxWidth: 600, maxHeight: "90vh", overflowY: "auto" }}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12 }}>
+          <h3 style={{ margin: 0 }}>Offline checkout</h3>
+          <span style={{ color: "#b45309", fontWeight: 800 }}>OFFLINE</span>
+        </div>
+        <p className="muted" style={{ marginTop: 8 }}>
+          Supports full, partial and credit sales. Manual M-Pesa and other non-cash references are recorded locally and are not independently verified while offline.
+        </p>
+        <div style={{ display: "flex", justifyContent: "space-between", marginTop: 16 }}>
+          <strong>Sale total</strong><strong>KES {saleTotal.toFixed(2)}</strong>
+        </div>
+
+        <div style={{ marginTop: 18, fontWeight: 800 }}>Payment mode</div>
+        <div style={{ display: "flex", gap: 16, flexWrap: "wrap", marginTop: 8 }}>
+          {["FULL", "PARTIAL", "CREDIT"].map((mode) => (
+            <label key={mode} style={{ display: "flex", alignItems: "center", gap: 6 }}>
+              <input type="radio" checked={paymentMode === mode} onChange={() => changeMode(mode)} />
+              {mode}
+            </label>
+          ))}
+        </div>
+
+        {(paymentMode === "PARTIAL" || paymentMode === "CREDIT") && (
+          <div style={{ display: "grid", gap: 8, marginTop: 14 }}>
+            <strong>Customer details (required)</strong>
+            <input className="input" value={customer.name} onChange={(event) => setCustomer((current) => ({ ...current, name: event.target.value }))} placeholder="Customer full name" maxLength={200} />
+            <input className="input" value={customer.phone} onChange={(event) => setCustomer((current) => ({ ...current, phone: event.target.value }))} placeholder="Customer phone number" maxLength={20} />
+            <input className="input" value={customer.id_number} onChange={(event) => setCustomer((current) => ({ ...current, id_number: event.target.value }))} placeholder="National ID number" maxLength={50} />
+            <p className="muted" style={{ margin: 0, fontSize: 12 }}>Enter accurate customer details. They will be matched or registered on the server when the sale synchronizes.</p>
+          </div>
+        )}
+
+        {paymentMode !== "CREDIT" && (
+          <>
+            <div style={{ marginTop: 18, fontWeight: 800 }}>Payment breakdown</div>
+            {payments.map((payment, index) => (
+              <div key={index} style={{ display: "grid", gridTemplateColumns: "minmax(110px, 0.8fr) minmax(100px, 1fr) auto", gap: 8, alignItems: "center", marginTop: 10 }}>
+                <select className="input" value={payment.method} onChange={(event) => updatePayment(index, { method: event.target.value, reference: "" })} aria-label={"Payment method " + (index + 1)}>
+                  <option value="CASH">Cash</option>
+                  <option value="MPESA">Manual M-Pesa</option>
+                  <option value="EQUITEL">Equitel</option>
+                  <option value="CARD">Card</option>
+                  <option value="BANK">Bank Transfer</option>
+                  <option value="CHEQUE">Cheque</option>
+                </select>
+                <input className="input" type="number" min="0.01" step="0.01" inputMode="decimal" value={payment.amount} onChange={(event) => updatePayment(index, { amount: event.target.value })} placeholder="Amount (KES)" aria-label={"Payment amount " + (index + 1)} />
+                <button type="button" className="btn" onClick={() => removePayment(index)} disabled={payments.length === 1 || loading} aria-label={"Remove payment " + (index + 1)} title="Remove payment">×</button>
+                {payment.method !== "CASH" && (
+                  <input
+                    className="input"
+                    type="text"
+                    value={payment.reference || ""}
+                    onChange={(event) => updatePayment(index, { reference: event.target.value.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 100) })}
+                    placeholder={payment.method === "MPESA" ? "M-Pesa transaction code" : payment.method + " transaction/reference"}
+                    autoComplete="off"
+                    maxLength={100}
+                    style={{ gridColumn: "1 / -1", textTransform: "uppercase" }}
+                    aria-label={"Payment reference " + (index + 1)}
+                  />
+                )}
+              </div>
+            ))}
+            <button type="button" className="btn" style={{ marginTop: 12 }} onClick={() => setPayments((current) => [...current, { method: "CASH", amount: "", reference: "" }])} disabled={payments.length >= 10 || loading}>
+              + Add payment method
+            </button>
+          </>
+        )}
+
+        <div style={{ marginTop: 16, padding: 12, borderRadius: 8, background: "#f8fafc" }}>
+          <div style={{ display: "flex", justifyContent: "space-between" }}>
+            <span>Amount paid</span><strong>KES {(totalPaidCents / 100).toFixed(2)}</strong>
+          </div>
+          <div style={{ display: "flex", justifyContent: "space-between", marginTop: 4 }}>
+            <span>Outstanding balance</span>
+            <strong style={{ color: totalPaidCents === toCents(saleTotal) ? "#15803d" : "#b45309" }}>
+              KES {((toCents(saleTotal) - totalPaidCents) / 100).toFixed(2)}
+            </strong>
+          </div>
+          {paymentMode === "PARTIAL" && totalPaidCents > 0 && totalPaidCents < toCents(saleTotal) && (
+            <div style={{ marginTop: 6, color: "#92400e", fontSize: 12 }}>This sale will be saved as PARTIALLY PAID with a customer balance.</div>
+          )}
+          {paymentMode === "CREDIT" && <div style={{ marginTop: 6, color: "#92400e", fontSize: 12 }}>No payment is collected now. The full sale total will be recorded as customer credit.</div>}
+        </div>
+
+        {cashAllocatedCents > 0 && (
+          <>
+            <label style={{ display: "block", marginTop: 16, fontWeight: 700 }}>Cash received (KES)</label>
+            <input className="input" type="number" min={(cashAllocatedCents / 100).toFixed(2)} step="0.01" inputMode="decimal" value={cashReceived} onChange={(event) => setCashReceived(event.target.value)} placeholder="Enter actual cash received" style={{ width: "100%", marginTop: 6 }} />
+            <div style={{ display: "flex", justifyContent: "space-between", marginTop: 10 }}>
+              <span>Cash allocated to sale</span><strong>KES {(cashAllocatedCents / 100).toFixed(2)}</strong>
+            </div>
+            <div style={{ display: "flex", justifyContent: "space-between", marginTop: 4 }}>
+              <span>Change to return</span><strong>KES {(changeCents / 100).toFixed(2)}</strong>
+            </div>
+          </>
+        )}
+        {message && <div role="alert" style={{ color: "#b91c1c", marginTop: 12 }}>{message}</div>}
+        <div style={{ display: "flex", gap: 8, marginTop: 20 }}>
+          <button type="button" className="btn" onClick={onClose} disabled={loading} style={{ flex: 1 }}>Cancel</button>
+          <button type="button" className="btn btn-primary" onClick={onConfirm} disabled={!valid || loading} style={{ flex: 1 }}>
+            {loading ? "Saving sale..." : paymentMode === "CREDIT" ? "Complete credit sale" : paymentMode === "PARTIAL" ? "Complete partial sale" : "Complete full sale"}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 /* =====================================================
    CART PAGE - UPDATED FOR UNIT-AWARE PRICING
 ===================================================== */
 export default function Cart() {
-  const { loading: authLoading, isAuthenticated } = useAuth();
+  const { loading: authLoading, isAuthenticated, user } = useAuth();
 
   const [cart, setCart] = useState(null);
+  const [offlineCartMode, setOfflineCartMode] = useState(false);
   const [loading, setLoading] = useState(false);
   const [msg, setMsg] = useState("");
   const [checkingOut, setCheckingOut] = useState(false);
@@ -1515,16 +1720,54 @@ export default function Cart() {
   ]);
 
   const [amountGiven, setAmountGiven] = useState("");
+  const [offlinePayments, setOfflinePayments] = useState([
+    { method: "CASH", amount: "", reference: "" },
+  ]);
+  const [offlineCashReceived, setOfflineCashReceived] = useState("");
+
+  const loadLocalCart = async () => {
+    const localItems = await getLocalOfflineCart();
+    const normalizedItems = localItems.map((line) => ({
+      ...line,
+      id: line.key,
+      product: line.product_id,
+      discount_per_unit: "0.00",
+      discount_total: "0.00",
+      effective_unit_price: line.unit_price,
+      discount_request: null,
+    }));
+    setCart({ id: null, items: normalizedItems });
+    setOfflineCartMode(true);
+    setMsg("Offline mode: full, partial and credit sales are available with locally recorded payment methods.");
+  };
 
   const loadCart = async () => {
+    if (!navigator.onLine) {
+      setLoading(true);
+      try { await loadLocalCart(); }
+      catch (error) { setMsg(error?.message || "Could not open the local POS cart."); }
+      finally { setLoading(false); }
+      return;
+    }
+
     setLoading(true);
     setMsg("");
     try {
       const res = await api.get("/api/cart/pos/cart/");
       setCart(res.data);
+      setOfflineCartMode(false);
     } catch (err) {
-      console.error(err);
-      setMsg("❌ Failed to load cart");
+      console.error("Server cart request failed:", err);
+      if (isServerUnavailable(err)) {
+        try {
+          await loadLocalCart();
+          setMsg("Server unavailable. Switched to the locally stored POS cart. Cash and manually recorded M-Pesa checkout are available.");
+        } catch (localError) {
+          setMsg(localError?.message || "Server unavailable and the local POS cart could not be opened.");
+        }
+      } else {
+        setMsg(err?.response?.data?.detail || "Failed to load cart. Please check your access and try again.");
+      }
     } finally {
       setLoading(false);
     }
@@ -1661,11 +1904,46 @@ export default function Cart() {
   };
 
   useEffect(() => {
-    if (!authLoading && isAuthenticated){
-       loadCart();
-       loadHeldCarts();
+    if (!authLoading && isAuthenticated) {
+      loadCart();
+      if (navigator.onLine) loadHeldCarts();
     }
   }, [authLoading, isAuthenticated]);
+
+  useEffect(() => {
+    const handleOffline = () => {
+      if (isAuthenticated) void loadCart();
+    };
+    const handleOnline = async () => {
+      if (!isAuthenticated) return;
+      await loadCart();
+      await loadHeldCarts();
+    };
+    const handleServerRestored = async () => {
+      if (!isAuthenticated) return;
+      try {
+        const localItems = await getLocalOfflineCart();
+        // Never replace an unfinished local cart with the server cart.
+        // It remains available for the cashier to complete safely.
+        if (localItems.length) {
+          setMsg("Server connection restored. Your unfinished offline cart is preserved; queued sales are synchronizing automatically.");
+          return;
+        }
+        await loadCart();
+        await loadHeldCarts();
+      } catch (error) {
+        console.error("Could not refresh cart after server recovery:", error);
+      }
+    };
+    window.addEventListener("offline", handleOffline);
+    window.addEventListener("online", handleOnline);
+    window.addEventListener("pos-server-restored", handleServerRestored);
+    return () => {
+      window.removeEventListener("offline", handleOffline);
+      window.removeEventListener("online", handleOnline);
+      window.removeEventListener("pos-server-restored", handleServerRestored);
+    };
+  }, [isAuthenticated]);
 
   const items = cart?.items || [];
 
@@ -1725,6 +2003,13 @@ export default function Cart() {
   };
 
   const updateQty = async (productId, quantity, unit) => {
+    if (offlineCartMode) {
+      try {
+        await updateLocalOfflineCartItem(productId, unit, quantity);
+        await loadLocalCart();
+      } catch (error) { toast.error(error?.message || "Could not update offline quantity."); }
+      return;
+    }
     try {
       await api.patch("/api/cart/pos/cart/update_item/", {
         product: productId,
@@ -1739,6 +2024,13 @@ export default function Cart() {
   };
 
   const removeItem = async (productId, unit) => {
+    if (offlineCartMode) {
+      try {
+        await removeLocalOfflineCartItem(productId, unit);
+        await loadLocalCart();
+      } catch (error) { toast.error(error?.message || "Could not remove offline cart item."); }
+      return;
+    }
     try {
       await api.post("/api/cart/pos/cart/remove/", {
         product: productId,
@@ -1751,7 +2043,183 @@ export default function Cart() {
     }
   };
 
+  const confirmOfflineCheckout = async () => {
+    if (checkoutInFlightRef.current || !offlineCartMode) return;
+    if (!user?.id || !user?.branch?.id) {
+      setMsg("Offline checkout requires an authenticated cashier assigned to a branch.");
+      return;
+    }
+    if (!items.length) { setMsg("Add at least one product before checkout."); return; }
+
+    checkoutInFlightRef.current = true;
+    setCheckingOut(true);
+    setMsg("");
+    try {
+      const authorization = await getOfflineAuthorization(user.id);
+      const deviceId = await getOrCreateDeviceId();
+      if (!authorization?.ticket) throw new Error("Offline authorization is missing or expired. Connect to the internet and sign in to renew it.");
+      if (Number(authorization.cashier?.id) !== Number(user.id)) throw new Error("Offline authorization belongs to a different cashier. Sign in again while online.");
+      if (Number(authorization.branch?.id) !== Number(user.branch.id)) throw new Error("Offline authorization belongs to a different branch.");
+      if (authorization.device_id !== deviceId) throw new Error("Offline authorization belongs to a different POS device.");
+
+      const totalCents = Math.round(subtotal * 100);
+      const methods = ["CASH", "MPESA", "EQUITEL", "CARD", "BANK", "CHEQUE"];
+      const normalizedPayments = paymentMode === "CREDIT" ? [] : offlinePayments.map((payment, index) => {
+        const method = String(payment.method || "").toUpperCase();
+        const amountCents = Math.round(Number(payment.amount) * 100);
+        if (!methods.includes(method) || !Number.isSafeInteger(amountCents) || amountCents <= 0) {
+          throw new Error("Enter a valid amount and payment method for payment " + (index + 1) + ".");
+        }
+        const reference = String(payment.reference || "").trim().toUpperCase();
+        if (method === "MPESA" && !/^[A-Z0-9]{6,20}$/.test(reference)) {
+          throw new Error("Enter a valid M-Pesa transaction code for payment " + (index + 1) + ".");
+        }
+        if (method !== "CASH" && (!reference || reference.length > 100)) {
+          throw new Error("Enter a transaction/reference number for payment " + (index + 1) + ".");
+        }
+        return {
+          method,
+          amount: (amountCents / 100).toFixed(2),
+          reference: method === "CASH" ? "" : reference,
+        };
+      });
+
+      if (paymentMode !== "CREDIT" && (!Array.isArray(normalizedPayments) || normalizedPayments.length < 1 || normalizedPayments.length > 10)) {
+        throw new Error("Add between 1 and 10 valid payment entries.");
+      }
+      const allocatedCents = normalizedPayments.reduce((sum, payment) => sum + Math.round(Number(payment.amount) * 100), 0);
+      if (paymentMode === "FULL" && allocatedCents !== totalCents) {
+        throw new Error("Full payment must equal the sale total.");
+      }
+      if (paymentMode === "PARTIAL" && !(allocatedCents > 0 && allocatedCents < totalCents)) {
+        throw new Error("Partial payment must be greater than zero and less than the sale total.");
+      }
+      if (paymentMode === "CREDIT" && allocatedCents !== 0) {
+        throw new Error("Credit sales cannot include collected payments.");
+      }
+      if (paymentMode !== "FULL" && paymentMode !== "PARTIAL" && paymentMode !== "CREDIT") {
+        throw new Error("Select a valid payment mode.");
+      }
+
+      const offlineCustomer = paymentMode === "FULL" ? null : {
+        name: String(customer.name || "").trim(),
+        phone: String(customer.phone || "").trim(),
+        id_number: String(customer.id_number || "").trim(),
+      };
+      if (offlineCustomer && (!offlineCustomer.name || !offlineCustomer.phone || !offlineCustomer.id_number)) {
+        throw new Error("Customer name, phone and ID number are required for partial and credit sales.");
+      }
+
+      const cashAllocatedCents = normalizedPayments
+        .filter((payment) => payment.method === "CASH")
+        .reduce((sum, payment) => sum + Math.round(Number(payment.amount) * 100), 0);
+      const tenderCents = cashAllocatedCents > 0
+        ? Math.round((Number(offlineCashReceived) || 0) * 100)
+        : 0;
+      if (cashAllocatedCents > 0 && (!Number.isSafeInteger(tenderCents) || tenderCents < cashAllocatedCents)) {
+        throw new Error("Cash received must be at least equal to the cash portion of the sale.");
+      }
+      if (cashAllocatedCents === 0 && Number(offlineCashReceived || 0) !== 0) {
+        throw new Error("Cash received must be zero when no cash payment is recorded.");
+      }
+      const changeCents = tenderCents - cashAllocatedCents;
+      const offlineId = createIdempotencyUuid();
+      const createdAt = new Date().toISOString();
+      const saleLines = items.map((item) => ({
+        product_id: Number(item.product_id ?? item.product),
+        product_name: item.product_name,
+        quantity: Number(item.quantity),
+        unit: String(item.unit || "KG").toUpperCase(),
+        weight_per_unit_kg: Number(item.weight_per_unit_kg) || 1,
+        unit_price: Number(item.unit_price).toFixed(2),
+        subtotal: Number(item.subtotal).toFixed(2),
+      }));
+
+      await commitOfflineSale({
+        offlineId,
+        offline_ticket: authorization.ticket,
+        device_id: deviceId,
+        branch_id: Number(user.branch.id),
+        cashier_id: Number(user.id),
+        cashier_name: user.username,
+        branch_name: user.branch.name,
+        amount_given: (tenderCents / 100).toFixed(2),
+        change_given: (changeCents / 100).toFixed(2),
+        payment_method: "CASH",
+        mpesa_reference: "",
+        payment_mode: paymentMode,
+        customer: offlineCustomer,
+        payments: normalizedPayments,
+        total: (totalCents / 100).toFixed(2),
+        items: saleLines.map(({ product_name, subtotal: lineSubtotal, ...line }) => line),
+        receipt_snapshot: {
+          created_at: createdAt,
+          cashier_username: user.username,
+          branch_name: user.branch.name,
+          items: saleLines,
+          subtotal: (totalCents / 100).toFixed(2),
+          total: (totalCents / 100).toFixed(2),
+          amount_paid: (allocatedCents / 100).toFixed(2),
+          balance_due: ((totalCents - allocatedCents) / 100).toFixed(2),
+          status: paymentMode === "CREDIT" ? "CREDIT" : paymentMode === "PARTIAL" ? "PARTIAL" : "PAID",
+          customer: offlineCustomer,
+        },
+        createdAt,
+      });
+
+      setReceipt({
+        id: `OFF-${offlineId.slice(0, 8).toUpperCase()}`,
+        offline_id: offlineId,
+        created_at: createdAt,
+        cashier_username: user.username,
+        branch_name: user.branch.name,
+        customer_name: offlineCustomer?.name || null,
+        customer_phone: offlineCustomer?.phone || null,
+        customer_id_number: offlineCustomer?.id_number || null,
+        items: saleLines,
+        subtotal: (totalCents / 100).toFixed(2),
+        discount: "0.00",
+        tax: "0.00",
+        total: (totalCents / 100).toFixed(2),
+        amount_given: (tenderCents / 100).toFixed(2),
+        change_given: (changeCents / 100).toFixed(2),
+        amount_paid: (allocatedCents / 100).toFixed(2),
+        balance_due: ((totalCents - allocatedCents) / 100).toFixed(2),
+        status: paymentMode === "CREDIT" ? "CREDIT" : paymentMode === "PARTIAL" ? "PARTIAL" : "PAID",
+        original_payment_mode: paymentMode,
+        customer: offlineCustomer,
+        payments: normalizedPayments.map((payment) => ({
+          method: payment.method,
+          amount: payment.amount,
+          reference: payment.reference || null,
+        })),
+        offline_pending: true,
+      });
+      setCart({ id: null, items: [] });
+      setCheckoutOpen(false);
+      setAmountGiven("");
+      setOfflineCashReceived("");
+      setOfflinePayments([{ method: "CASH", amount: "", reference: "" }]);
+      toast.success(
+        paymentMode === "CREDIT" ? "Offline credit sale saved. Sync pending."
+          : paymentMode === "PARTIAL" ? "Offline partial sale saved. Outstanding balance recorded."
+            : "Offline sale saved securely on this POS. Sync pending."
+      );
+    } catch (error) {
+      console.error("Offline checkout failed:", error);
+      setMsg(error?.message || "Could not save offline sale.");
+    } finally {
+      setCheckingOut(false);
+      checkoutInFlightRef.current = false;
+    }
+  };
+
+
   const confirmCheckout = async () => {
+    if (offlineCartMode) {
+      await confirmOfflineCheckout();
+      return;
+    }
     if (checkoutInFlightRef.current || checkoutOutcomeUnknown) return;
     if (!cart?.id) {
       setMsg("The active cart could not be identified. Refresh the cart before checkout.");
@@ -1987,7 +2455,13 @@ export default function Cart() {
   }, [paymentAttempt?.id, paymentAttempt?.status, paymentAttempt?.pollTimedOut]);
 
   return (
-    <AppLayout title="Cart" subtitle="Review items and checkout">
+    <AppLayout title="Cart" subtitle={offlineCartMode ? "Offline cart — full, partial or credit sale" : "Review items and checkout"}>
+      {offlineCartMode && (
+        <div className="card" style={{ border: "1px solid #d97706", marginBottom: 12 }}>
+          <strong style={{ color: "#b45309" }}>Offline POS active</strong>
+          <div className="muted" style={{ marginTop: 4 }}>Products and prices are from the last saved branch catalogue. Full, partial and credit sales, including their customer and payment details, are stored locally and synchronized when the connection returns. Stock availability cannot be confirmed while offline.</div>
+        </div>
+      )}
       <ReceiptModal receipt={receipt} onClose={() => setReceipt(null)} />
       <PaymentAttemptModal
         attempt={paymentAttempt}
@@ -2019,37 +2493,53 @@ export default function Cart() {
         }}
       />
 
-      <CheckoutModal
-        open={checkoutOpen}
-        onClose={() => {
-          setCheckoutOpen(false);
-          setAmountGiven("");
-        }}
-        cart={cart}
-        subtotal={subtotal}
-        paymentMode={paymentMode}
-        setPaymentMode={setPaymentMode}
-        customer={customer}
-        setCustomer={setCustomer}
-        payments={payments}
-        setPayments={setPayments}
-        totalPaid={totalPaid}
-        balanceDue={balanceDue}
-        onConfirm={confirmCheckout}
-        checkingOut={checkingOut}
-        msg={msg}
-        amountGiven={amountGiven}
-        setAmountGiven={setAmountGiven}
-        stkPushEnabled={stkPushEnabled}
-        setStkPushEnabled={setStkPushEnabled}
-        stkProvider={stkProvider}
-        setStkProvider={setStkProvider}
-        stkPhoneNumber={stkPhoneNumber}
-        setStkPhoneNumber={setStkPhoneNumber}
-        stkAmount={stkAmount}
-        setStkAmount={setStkAmount}
-        checkoutOutcomeUnknown={checkoutOutcomeUnknown}
-      />
+      {offlineCartMode ? (
+        <OfflineCashCheckoutModal
+          open={checkoutOpen}
+          onClose={() => { setCheckoutOpen(false); setOfflineCashReceived(""); }}
+          total={subtotal}
+          payments={offlinePayments}
+          setPayments={setOfflinePayments}
+          cashReceived={offlineCashReceived}
+          setCashReceived={setOfflineCashReceived}
+          paymentMode={paymentMode}
+          setPaymentMode={setPaymentMode}
+          customer={customer}
+          setCustomer={setCustomer}
+          onConfirm={confirmCheckout}
+          loading={checkingOut}
+          message={msg}
+        />
+      ) : (
+        <CheckoutModal
+          open={checkoutOpen}
+          onClose={() => { setCheckoutOpen(false); setAmountGiven(""); }}
+          cart={cart}
+          subtotal={subtotal}
+          paymentMode={paymentMode}
+          setPaymentMode={setPaymentMode}
+          customer={customer}
+          setCustomer={setCustomer}
+          payments={payments}
+          setPayments={setPayments}
+          totalPaid={totalPaid}
+          balanceDue={balanceDue}
+          onConfirm={confirmCheckout}
+          checkingOut={checkingOut}
+          msg={msg}
+          amountGiven={amountGiven}
+          setAmountGiven={setAmountGiven}
+          stkPushEnabled={stkPushEnabled}
+          setStkPushEnabled={setStkPushEnabled}
+          stkProvider={stkProvider}
+          setStkProvider={setStkProvider}
+          stkPhoneNumber={stkPhoneNumber}
+          setStkPhoneNumber={setStkPhoneNumber}
+          stkAmount={stkAmount}
+          setStkAmount={setStkAmount}
+          checkoutOutcomeUnknown={checkoutOutcomeUnknown}
+        />
+      )}
 
       <HoldSaleModal
           open={holdOpen}
@@ -2076,6 +2566,7 @@ export default function Cart() {
         <div className="muted">No items in cart.</div>
         <button
                 className="btn"
+                disabled={offlineCartMode}
                 onClick={() => {
                     loadHeldCarts();
                     setHeldSalesOpen(true);
@@ -2343,7 +2834,7 @@ export default function Cart() {
                               flexWrap: "wrap",
                             }}
                           >
-                            {(isRejected || isCancelled || !discountRequest) && (
+                            {!offlineCartMode && (isRejected || isCancelled || !discountRequest) && (
                               <button
                                 className="btn"
                                 onClick={() => {
@@ -2405,7 +2896,7 @@ export default function Cart() {
             </div>
           </div>
 
-          <div style={{ 
+          <div style={{
               marginTop: 16,
               display: "flex",
               gap: 12,
@@ -2413,13 +2904,22 @@ export default function Cart() {
           }}>
             <button
               className="btn btn-primary"
-              onClick={() => setCheckoutOpen(true)}
+              onClick={() => {
+                if (offlineCartMode) {
+                  setPaymentMode("FULL");
+                  setCustomer({ name: "", phone: "", id_number: "" });
+                  setOfflinePayments([{ method: "CASH", amount: subtotal.toFixed(2), reference: "" }]);
+                  setOfflineCashReceived(subtotal.toFixed(2));
+                }
+                setCheckoutOpen(true);
+              }}
             >
-              {checkoutOutcomeUnknown ? "Checkout Needs Verification" : "Proceed to Checkout"}
+              {offlineCartMode ? "Complete Offline Sale" : checkoutOutcomeUnknown ? "Checkout Needs Verification" : "Proceed to Checkout"}
             </button>
 
             <button
                 className="btn btn-warning"
+                disabled={offlineCartMode}
                 onClick={() => {
 
                     if (!items.length) {
@@ -2438,6 +2938,7 @@ export default function Cart() {
 
             <button
                 className="btn"
+                disabled={offlineCartMode}
                 onClick={() => {
                     loadHeldCarts();
                     setHeldSalesOpen(true);
@@ -2460,16 +2961,13 @@ export default function Cart() {
                     </span>
                 )}
             </button>
-            
+
             <button
                 className="btn muted"
                 disabled={loading}
                 onClick={async () => {
-
                     await loadCart();
-
-                    await loadHeldCarts();
-
+                    if (navigator.onLine) await loadHeldCarts();
                 }}
             >
                 Refresh Cart
