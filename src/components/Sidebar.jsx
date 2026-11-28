@@ -28,6 +28,7 @@ import { api } from "../api/client";
 
 const linkStyle = ({ isActive }) => ({
   display: "flex",
+  position: "relative",
   alignItems: "center",
   gap: 10,
   padding: "10px 12px",
@@ -49,6 +50,7 @@ const NotificationBadge = ({ count }) => {
 
   return (
     <span
+      className="sidebar-notification-badge"
       style={{
         marginLeft: "auto",
         minWidth: 18,
@@ -74,6 +76,34 @@ const NotificationBadge = ({ count }) => {
 export default function Sidebar() {
   const { user } = useAuth();
 
+  const [isCollapsed, setIsCollapsed] = useState(() => {
+    try {
+      return (
+        typeof window !== "undefined" &&
+        window.localStorage.getItem("pos-sidebar-collapsed") === "true"
+      );
+    } catch {
+      return false;
+    }
+  });
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(
+        "pos-sidebar-collapsed",
+        String(isCollapsed)
+      );
+    } catch {
+      // Keep the sidebar usable when browser storage is unavailable.
+    }
+  }, [isCollapsed]);
+
+  const toggleSidebar = () => {
+    setIsCollapsed((current) => !current);
+  };
+
+  const sidebarWidth = isCollapsed ? 76 : 260;
+
   // normalize role to avoid mismatch issues
   const role = (user?.role || "").toUpperCase();
 
@@ -81,6 +111,8 @@ export default function Sidebar() {
   const isManager = role === "MANAGER";
   const isAccountant = role === "ACCOUNTANT";
   const isAdmin = role === "ADMIN";
+  const canManageBilling = role === "ADMIN" || role === "OWNER";
+  const isPlatformAdmin = user?.is_platform_admin === true;
 
   // manager can see cashier pages too
   const canUsePOS = isCashier || isManager || isAdmin;
@@ -245,27 +277,157 @@ export default function Sidebar() {
     adjustmentNotifications.cashierAction;
 
   return (
-    <div
+    <aside
+      className={`pos-sidebar${isCollapsed ? " pos-sidebar--collapsed" : ""}`}
       style={{
-        width: 260,
-        borderRight: "1px solid var(--border)",
-        background: "white",
-        padding: 14,
-        height: "100vh",
-        position: "sticky",
-        top: 0,
+        width: sidebarWidth,
+        minWidth: sidebarWidth,
+        flex: `0 0 ${sidebarWidth}px`,
       }}
+      aria-label="Main navigation"
     >
-      <div style={{ padding: 10 }}>
-        <div style={{ fontSize: 18, fontWeight: 900 }}>
-          POS Dashboard
+      <style>{`
+        .pos-sidebar {
+          height: 100vh;
+          height: 100dvh;
+          position: sticky;
+          top: 0;
+          align-self: flex-start;
+          display: flex;
+          flex-direction: column;
+          box-sizing: border-box;
+          padding: 14px;
+          overflow: hidden;
+          background: white;
+          border-right: 1px solid var(--border);
+          transition: width 220ms ease, min-width 220ms ease, flex-basis 220ms ease;
+          z-index: 20;
+        }
+
+        .pos-sidebar__header {
+          min-height: 54px;
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 8px;
+          padding: 6px;
+          flex: 0 0 auto;
+        }
+
+        .pos-sidebar__heading {
+          min-width: 0;
+          overflow: hidden;
+          white-space: nowrap;
+        }
+
+        .pos-sidebar__title {
+          font-size: 18px;
+          font-weight: 900;
+          line-height: 1.3;
+        }
+
+        .pos-sidebar__toggle {
+          width: 36px;
+          height: 36px;
+          flex: 0 0 36px;
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+          border: 1px solid var(--border);
+          border-radius: 9px;
+          background: white;
+          color: var(--text);
+          cursor: pointer;
+          font-size: 21px;
+          line-height: 1;
+        }
+
+        .pos-sidebar__toggle:hover {
+          background: rgba(37, 99, 235, 0.08);
+        }
+
+        .pos-sidebar__toggle:focus-visible {
+          outline: 2px solid var(--primary);
+          outline-offset: 2px;
+        }
+
+        .pos-sidebar__navigation {
+          flex: 1 1 auto;
+          min-height: 0;
+          overflow-x: hidden;
+          overflow-y: auto;
+          overscroll-behavior-y: contain;
+          scrollbar-width: thin;
+          padding: 4px 0 12px;
+        }
+
+        .pos-sidebar__navigation a {
+          min-width: 0;
+          white-space: nowrap;
+        }
+
+        .pos-sidebar__navigation a > span:not(.sidebar-notification-badge) {
+          overflow: hidden;
+          text-overflow: ellipsis;
+        }
+
+        .pos-sidebar--collapsed {
+          padding: 12px 8px;
+        }
+
+        .pos-sidebar--collapsed .pos-sidebar__header {
+          justify-content: center;
+          padding: 6px 0 10px;
+        }
+
+        .pos-sidebar--collapsed .pos-sidebar__heading,
+        .pos-sidebar--collapsed .pos-sidebar__navigation a > span:not(.sidebar-notification-badge),
+        .pos-sidebar--collapsed .pos-sidebar__navigation .muted {
+          display: none;
+        }
+
+        .pos-sidebar--collapsed .pos-sidebar__navigation a {
+          justify-content: center !important;
+          padding: 12px 8px !important;
+        }
+
+        .pos-sidebar--collapsed .pos-sidebar__navigation a > svg {
+          flex: 0 0 auto;
+        }
+
+        .pos-sidebar--collapsed .sidebar-notification-badge {
+          position: absolute;
+          transform: translate(13px, -13px);
+        }
+
+        @media (prefers-reduced-motion: reduce) {
+          .pos-sidebar {
+            transition: none;
+          }
+        }
+      `}</style>
+
+      <div className="pos-sidebar__header">
+        <div className="pos-sidebar__heading">
+          <div className="pos-sidebar__title">POS Dashboard</div>
+          <div className="muted">
+            {role ? `${role} Panel` : "Loading..."}
+          </div>
         </div>
 
-        <div className="muted">
-          {role ? `${role} Panel` : "Loading..."}
-        </div>
+        <button
+          type="button"
+          className="pos-sidebar__toggle"
+          onClick={toggleSidebar}
+          aria-label={isCollapsed ? "Expand sidebar" : "Collapse sidebar"}
+          aria-expanded={!isCollapsed}
+          title={isCollapsed ? "Expand sidebar" : "Collapse sidebar"}
+        >
+          {isCollapsed ? "»" : "«"}
+        </button>
       </div>
 
+      <nav className="pos-sidebar__navigation" aria-label="POS sections">
       {/* ============================================================
           CASHIER / POS LINKS
          ============================================================ */}
@@ -617,6 +779,31 @@ export default function Sidebar() {
         </>
       )}
 
+      {/* {canManageBilling && (
+        <NavLink to="/billing" style={linkStyle}>
+          <CreditCard size={20} />
+          <span>Subscription & Billing</span>
+        </NavLink>
+      )} */}
+
+      {/* {isPlatformAdmin && (
+        <>
+          <div style={{ marginTop: 16 }} className="muted">Platform</div>
+          <NavLink to="/platform-admin" style={linkStyle}>
+            <Building2 size={20} />
+            <span>SaaS Super Admin</span>
+          </NavLink>
+          <NavLink to="/platform-admin/subscriptions" style={linkStyle}>
+            <CreditCard size={20} />
+            <span>Plans & Subscriptions</span>
+          </NavLink>
+          <NavLink to="/platform-admin/billing" style={linkStyle}>
+            <Receipt size={20} />
+            <span>SaaS Revenue</span>
+          </NavLink>
+        </>
+      )} */}
+
       {/* ============================================================
           ACCOUNT
          ============================================================ */}
@@ -634,6 +821,7 @@ export default function Sidebar() {
       >
         Tip: Scan barcode into the search field.
       </div>
-    </div>
+      </nav>
+    </aside>
   );
 }
