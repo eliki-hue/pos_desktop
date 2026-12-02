@@ -12,6 +12,8 @@ import AppLayout from '../../AppLayout';
 import CreateSupplierModal from '../CreateSupplierModal';
 import EditSupplierModal from './EditSupplierModal';
 import SupplierDetailsModal from './SupplierDetailsModal';
+import ExportMenu from '../../Common/ExportMenu';
+import { fetchAllPages, exportToExcel, exportToPDF } from '../../../utils/exportReports';
 
 const SupplierList = () => {
   const navigate = useNavigate();
@@ -29,6 +31,7 @@ const SupplierList = () => {
   const [totalPages, setTotalPages] = useState(1);
   const [itemsPerPage] = useState(20);
   const [toast, setToast] = useState(null);
+  const [exporting, setExporting] = useState(false);
 
   useEffect(() => {
     fetchSuppliers();
@@ -64,6 +67,44 @@ const SupplierList = () => {
       setError('Failed to load suppliers');
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleExport = async (format) => {
+    setExporting(true);
+    try {
+      const params = {};
+      if (search.trim()) params.search = search.trim();
+      if (filterActive === 'active') params.is_active = true;
+      if (filterActive === 'inactive') params.is_active = false;
+
+      const records = await fetchAllPages(supplierAPI.getList, params);
+      const columns = [
+        { label: 'Supplier', value: (row) => row.name, width: 26 },
+        { label: 'Phone', value: (row) => row.phone, width: 18 },
+        { label: 'Email', value: (row) => row.email, width: 28 },
+        { label: 'Address', value: (row) => row.address, width: 36 },
+        { label: 'Status', value: (row) => row.is_active ? 'Active' : 'Inactive', width: 14 },
+        { label: 'Outstanding', value: (row) => Number(row.total_outstanding || 0), width: 18 },
+        { label: 'Created', value: (row) => row.created_at ? new Date(row.created_at).toLocaleDateString() : '', width: 16 },
+      ];
+      const date = new Date().toISOString().slice(0, 10);
+      const options = {
+        filename: `suppliers-${date}.${format === 'excel' ? 'xlsx' : 'pdf'}`,
+        title: 'Supplier Register',
+        subtitle: `Records: ${records.length} | Status: ${filterActive} | Generated: ${new Date().toLocaleString()}`,
+        sheetName: 'Suppliers',
+        columns,
+        rows: records,
+      };
+      if (format === 'excel') exportToExcel(options);
+      else exportToPDF(options);
+      showToast(`Exported ${records.length} suppliers to ${format === 'excel' ? 'Excel' : 'PDF'}`);
+    } catch (err) {
+      console.error('Supplier export failed:', err);
+      showToast(err.message || 'Failed to export suppliers', 'error');
+    } finally {
+      setExporting(false);
     }
   };
 
@@ -211,10 +252,9 @@ const SupplierList = () => {
             Refresh
           </button>
           
-          <button className="btn outline" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <Download style={{ width: 16, height: 16 }} />
-            Export
-          </button>
+          <ExportMenu exporting={exporting}
+            onExportExcel={() => handleExport('excel')}
+            onExportPDF={() => handleExport('pdf')} />
         </div>
 
         {showFilters && (

@@ -1031,8 +1031,8 @@ function CheckoutModal({
                     onChange={(event) => setStkProvider(event.target.value)}
                   >
                     <option value="SAFARICOM_MPESA">Safaricom M-Pesa (Direct)</option>
-                    <option value="COOP_BANK" disabled>Co-operative Bank – M-Pesa STK (integration pending)</option>
-                    <option value="EQUITY_BANK_SAFARICOM" disabled>Equity Bank – Safaricom</option>
+                    <option value="COOP_BANK" disabled>Co-operative Bank deactivated M-Pesa STK (integration pending)</option>
+                    <option value="EQUITY_BANK_SAFARICOM" disabled>Equity Bank  Safaricom</option>
                     <option value="EQUITY_BANK_EQUITEL" disabled>Equity Bank – Equitel</option>
                   </select>
                 </label>
@@ -1387,18 +1387,18 @@ function PaymentAttemptModal({ attempt, open, onClose, onRefresh, onRetry, check
         ? "This attempt is not confirmed as paid. Check sale/payment history before collecting money or creating another payment."
         : status === "unknown"
           ? "The payment result is not yet known. Wait for the response window. After it elapses, ask the customer to confirm that no money was deducted before retrying."
-          : "Ask the customer to complete the M-Pesa prompt on their phone. This window will keep checking the backend for the final result. Do not submit checkout again while this attempt is pending."
+          : `Ask the customer to complete the ${attempt.provider_name || "mobile money"} prompt on their phone. This window will keep checking the backend for the final result. Do not submit checkout again while this attempt is pending.`
   );
 
   return (
     <div role="dialog" aria-modal="true" aria-labelledby="payment-attempt-title" style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.6)", display: "flex", justifyContent: "center", alignItems: "center", padding: 16, zIndex: 10001 }}>
       <div className="card" style={{ width: "100%", maxWidth: 460, maxHeight: "90vh", overflowY: "auto" }}>
-        <div style={{ fontWeight: 900, fontSize: 19, marginBottom: 14 }}>M-Pesa Payment</div>
+        <div style={{ fontWeight: 900, fontSize: 19, marginBottom: 14 }}>{attempt.provider_name || "Mobile Money"} Payment</div>
         <div id="payment-attempt-title" style={{ padding: 12, borderRadius: 8, color: current.color, background: current.background, fontWeight: 800 }}>{current.title}</div>
         <p style={{ marginTop: 12 }}>{explanation}</p>
         {isWaitingForResponse && (
           <div role="status" aria-live="polite" style={{ marginTop: 12, padding: 10, borderRadius: 8, background: "#eff6ff", color: "#1d4ed8", fontSize: 13 }}>
-            Automatically checking payment status. This sale is not treated as paid until the backend confirms the M-Pesa result.
+            Automatically checking payment status. This sale is not treated as paid until the backend confirms the {attempt.provider_name || "mobile money"} result.
             {!retryAvailable && secondsUntilRetry !== null && (
               <div style={{ marginTop: 6, fontWeight: 700 }}>
                 Retry becomes available in {secondsUntilRetry}s if the payment remains unconfirmed.
@@ -1418,7 +1418,7 @@ function PaymentAttemptModal({ attempt, open, onClose, onRefresh, onRetry, check
           )}
           {attempt.amount != null && <div><strong>STK amount:</strong> KES {Number(attempt.amount).toFixed(2)}</div>}
           {attempt.phone_number && <div><strong>Phone:</strong> {attempt.phone_number}</div>}
-          {attempt.receipt_number && <div><strong>M-Pesa receipt:</strong> {attempt.receipt_number}</div>}
+          {attempt.receipt_number && <div><strong>{attempt.provider_name || "Payment"} receipt:</strong> {attempt.receipt_number}</div>}
           {attempt.balance_due != null && <div><strong>Sale balance due:</strong> KES {Number(attempt.balance_due).toFixed(2)}</div>}
           {attempt.failure_message && !attempt.cashier_message && <div style={{ color: "#991b1b" }}><strong>Details:</strong> {attempt.failure_message}</div>}
           {attempt.message && status === "unknown" && <div>{attempt.message}</div>}
@@ -1888,9 +1888,10 @@ export default function Cart() {
   };
 
   const notifyTerminalPaymentStatus = (status) => {
-    if (status === "succeeded") toast.success("M-Pesa payment confirmed by the backend.");
+    const providerName = paymentAttempt?.provider_name || "Mobile money";
+    if (status === "succeeded") toast.success(`${providerName} payment confirmed by the backend.`);
     else if (["failed", "cancelled", "expired"].includes(status)) {
-      toast.error(`M-Pesa payment status: ${status}. Check payment history before collecting again.`);
+      toast.error(`${providerName} payment status: ${status}. Check payment history before collecting again.`);
     }
   };
 

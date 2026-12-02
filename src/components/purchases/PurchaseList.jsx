@@ -10,6 +10,8 @@ import {
 import { purchaseAPI } from '../../services/api';
 import { formatCurrency, formatDate } from '../../utils/formatters';
 import toast from 'react-hot-toast';
+import ExportMenu from '../Common/ExportMenu';
+import { fetchAllPages, exportToExcel, exportToPDF } from '../../utils/exportReports';
 
 const PurchaseList = () => {
   const navigate = useNavigate();
@@ -28,6 +30,7 @@ const PurchaseList = () => {
   const [itemsPerPage] = useState(20);
   const [deleteConfirm, setDeleteConfirm] = useState(null);
   const [deleting, setDeleting] = useState(false);
+  const [exporting, setExporting] = useState(false);
 
   useEffect(() => {
     fetchPurchases();
@@ -71,6 +74,40 @@ const PurchaseList = () => {
       toast.error('Failed to delete purchase');
     } finally {
       setDeleting(false);
+    }
+  };
+
+  const handleExport = async (format) => {
+    setExporting(true);
+    try {
+      const records = await fetchAllPages(purchaseAPI.getList, filters);
+      const columns = [
+        { label: 'Purchase Number', value: (row) => row.purchase_number, width: 22 },
+        { label: 'Supplier', value: (row) => row.supplier_name, width: 26 },
+        { label: 'Branch', value: (row) => row.branch_name, width: 22 },
+        { label: 'Total', value: (row) => Number(row.total_amount || 0), width: 16 },
+        { label: 'Paid', value: (row) => Number(row.amount_paid || 0), width: 16 },
+        { label: 'Balance', value: (row) => Number(row.balance || 0), width: 16 },
+        { label: 'Status', value: (row) => row.status, width: 18 },
+        { label: 'Purchase Date', value: (row) => row.purchase_date ? new Date(row.purchase_date).toLocaleDateString() : '', width: 18 },
+      ];
+      const date = new Date().toISOString().slice(0, 10);
+      const options = {
+        filename: `purchases-${date}.${format === 'excel' ? 'xlsx' : 'pdf'}`,
+        title: 'Purchase Register',
+        subtitle: `Records: ${records.length} | Generated: ${new Date().toLocaleString()}`,
+        sheetName: 'Purchases',
+        columns,
+        rows: records,
+      };
+      if (format === 'excel') exportToExcel(options);
+      else exportToPDF(options);
+      toast.success(`Exported ${records.length} purchases to ${format === 'excel' ? 'Excel' : 'PDF'}`);
+    } catch (error) {
+      console.error('Purchase export failed:', error);
+      toast.error(error.message || 'Failed to export purchases');
+    } finally {
+      setExporting(false);
     }
   };
 
@@ -241,10 +278,9 @@ const PurchaseList = () => {
                   Clear
                 </button>
               )}
-              <button className="btn outline" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                <Download style={{ width: 16, height: 16 }} />
-                Export
-              </button>
+              <ExportMenu exporting={exporting}
+                onExportExcel={() => handleExport('excel')}
+                onExportPDF={() => handleExport('pdf')} />
             </div>
           </div>
 
