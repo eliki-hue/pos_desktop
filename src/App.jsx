@@ -52,6 +52,7 @@ import { CustomerList, CustomerDetails } from './customerModule';
 
 import AccountantDashboard from "./pages/AccountantDashboard";
 import AccountantSales from "./pages/AccountantSales";
+import OfflineCenter from "./pages/OfflineCenter";
 
 export default function App() {
   return (
@@ -137,6 +138,15 @@ export default function App() {
           element={
             <RequireAuth>
               <Account />
+            </RequireAuth>
+          }
+        />
+
+        <Route
+          path="offline"
+          element={
+            <RequireAuth>
+              <OfflineCenter />
             </RequireAuth>
           }
         />

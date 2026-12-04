@@ -4,6 +4,7 @@ import App from "./App.jsx";
 import { AuthProvider } from "./auth/AuthContext.jsx";
 import "./style.css";
 import { setupInterceptors } from "./api/interceptors.js";
+import { registerPosServiceWorker } from "./offline/registerServiceWorker.js";
 
 import {
   QueryClient,
@@ -11,6 +12,10 @@ import {
 } from "@tanstack/react-query";
 
 setupInterceptors();
+
+if (import.meta.env.PROD) {
+  registerPosServiceWorker();
+}
 
 const queryClient = new QueryClient();
 

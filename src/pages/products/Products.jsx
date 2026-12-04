@@ -2,11 +2,17 @@ import React, { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import AppLayout from "../../components/AppLayout";
 import { api } from "../../api/client";
+import { addLocalOfflineCartItem, getCatalogSnapshot, saveCatalogSnapshot } from "../../offline/offlineStore";
 
 /**
  * Modal for adding product with KG / BAG / PIECE support
  * UPDATED: Shows KG, BAG, and PIECE pricing
  */
+function isServerUnavailable(error) {
+  const status = error?.response?.status;
+  return !error?.response || status >= 500;
+}
+
 function AddToCartModal({ product, onClose, onAdded }) {
   const [unit, setUnit] = useState("KG");
   const [qty, setQty] = useState("");
@@ -66,6 +72,19 @@ function AddToCartModal({ product, onClose, onAdded }) {
 
     setLoading(true);
 
+    if (!navigator.onLine) {
+      try {
+        await addLocalOfflineCartItem(product, unit, Number(qty));
+        onAdded({ offline: true });
+        onClose();
+      } catch (error) {
+        setMsg(error?.message || "Could not add this item to the offline cart.");
+      } finally {
+        setLoading(false);
+      }
+      return;
+    }
+
     try {
       await api.post("/api/cart/pos/cart/add/", {
         product: product.id,
@@ -76,7 +95,17 @@ function AddToCartModal({ product, onClose, onAdded }) {
       onAdded();
       onClose();
     } catch (err) {
-      setMsg(err?.response?.data?.detail || "❌ Failed to add to cart");
+      if (isServerUnavailable(err)) {
+        try {
+          await addLocalOfflineCartItem(product, unit, Number(qty));
+          onAdded({ offline: true });
+          onClose();
+        } catch (offlineError) {
+          setMsg(offlineError?.message || "The server is unavailable and this item could not be saved locally.");
+        }
+      } else {
+        setMsg(err?.response?.data?.detail || "Failed to add to cart");
+      }
     } finally {
       setLoading(false);
     }
@@ -217,10 +246,51 @@ export default function Products() {
     setMsg("");
     try {
       const res = await api.get("/api/products/");
-      setProducts(res.data || []);
+      const freshProducts = res.data || [];
+      await saveCatalogSnapshot(freshProducts, {
+        branchId: localStorage.getItem("branch_id") || null,
+      });
+      // Render the reconciled local snapshot, not the raw server response.
+      // This reapplies stock consumed by offline sales that are still awaiting sync.
+      const reconciledCatalog = await getCatalogSnapshot();
+      setProducts(
+        reconciledCatalog.products?.length
+          ? reconciledCatalog.products
+          : freshProducts
+      );
     } catch (err) {
-      setProducts([]);
-      setMsg(err?.response?.data?.detail || "❌ Failed to load products");
+      if (!isServerUnavailable(err)) {
+        setProducts([]);
+        setMsg(err?.response?.data?.detail || "Could not load products. Check your access and try again.");
+        return;
+      }
+
+      try {
+        const cached = await getCatalogSnapshot();
+        const activeBranchId = localStorage.getItem("branch_id");
+        const cachedBranchId = cached.metadata?.branchId;
+
+        if (
+          cached.products?.length &&
+          activeBranchId &&
+          cachedBranchId &&
+          String(activeBranchId) === String(cachedBranchId)
+        ) {
+          setProducts(cached.products);
+          setMsg(
+            "Server unavailable. Showing the last catalogue saved for this branch. Stock and prices may have changed; offline checkout with Cash and manual M-Pesa payments will be used."
+          );
+        } else {
+          setProducts([]);
+          setMsg(
+            "Server unavailable and no verified catalogue snapshot for this branch is available."
+          );
+        }
+      } catch (cacheError) {
+        console.error("Failed to read cached catalogue", cacheError);
+        setProducts([]);
+        setMsg("Server unavailable and the cached catalogue is unavailable.");
+      }
     } finally {
       setLoading(false);
     }
@@ -238,6 +308,40 @@ export default function Products() {
   useEffect(() => {
     loadProducts();
     loadCategories();
+
+    const handleServerRestored = () => {
+      void loadProducts();
+      void loadCategories();
+    };
+
+    const handleOfflineStockUpdated = async () => {
+      try {
+        const cached = await getCatalogSnapshot();
+        const activeBranchId = localStorage.getItem("branch_id");
+        const cachedBranchId = cached.metadata?.branchId;
+        if (
+          !cached.products?.length ||
+          !activeBranchId ||
+          !cachedBranchId ||
+          String(activeBranchId) !== String(cachedBranchId)
+        ) return;
+
+        const cachedById = new Map(cached.products.map((product) => [String(product.id), product]));
+        setProducts((current) => current.map((product) => cachedById.get(String(product.id)) || product));
+        setSelectedProduct((current) => current
+          ? (cachedById.get(String(current.id)) || current)
+          : current);
+      } catch (error) {
+        console.error("Failed to refresh product stock after offline sale", error);
+      }
+    };
+
+    window.addEventListener("pos-server-restored", handleServerRestored);
+    window.addEventListener("pos-offline-stock-updated", handleOfflineStockUpdated);
+    return () => {
+      window.removeEventListener("pos-server-restored", handleServerRestored);
+      window.removeEventListener("pos-offline-stock-updated", handleOfflineStockUpdated);
+    };
   }, []);
 
   useEffect(() => {
@@ -279,7 +383,7 @@ export default function Products() {
       setProducts(res.data || []);
       setBackendSearched(true);
     } catch (err) {
-      setMsg("❌ Failed to search in store");
+      setMsg("Γ¥î Failed to search in store");
     } finally {
       setLoading(false);
     }
@@ -321,7 +425,7 @@ export default function Products() {
       <AddToCartModal
         product={selectedProduct}
         onClose={() => setSelectedProduct(null)}
-        onAdded={() => setMsg("✅ Added to cart")}
+        onAdded={(result) => setMsg(result?.offline ? "Added to offline cart" : "Added to cart")}
       />
 
       <div className="card">
