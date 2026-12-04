@@ -1,7 +1,9 @@
 import { useEffect, useState } from "react";
 import { api } from "../../../api/client";
+import ExportMenu from "../../../components/Common/ExportMenu";
+import { exportToExcel, exportToPDF } from "../../../utils/exportReports";
 
-export default function AdminBranchInventory({ branchId }) {
+export default function AdminBranchInventory({ branchId, branchName = "" }) {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -10,6 +12,8 @@ export default function AdminBranchInventory({ branchId }) {
   const [editing, setEditing] = useState(null); // product_id
   const [newThreshold, setNewThreshold] = useState("");
   const [saving, setSaving] = useState(false);
+  const [exporting, setExporting] = useState(false);
+  const [toast, setToast] = useState(null);
 
   /* ================= LOAD INVENTORY ================= */
 
@@ -75,6 +79,80 @@ export default function AdminBranchInventory({ branchId }) {
   }
 }
 
+  const showToast = (message, type = "success") => {
+    setToast({ message, type });
+    window.setTimeout(() => setToast(null), 3000);
+  };
+
+  const handleExport = (format) => {
+    if (!data || exporting) return;
+
+    setExporting(true);
+    try {
+      const items = Array.isArray(data.items) ? data.items : [];
+      const rows = items.length
+        ? items.map((item) => ({
+            product: item.product || "",
+            sku: item.sku || "",
+            stockKg: Number(item.stock_kg || 0),
+            fullBags: Number(item.full_bags || 0),
+            remainingKg: Number(item.remaining_kg || 0),
+            bagWeightKg: Number(item.bag_weight_kg || 0),
+            thresholdKg: Number(item.threshold_kg || 0),
+            status: item.status || (item.is_ok ? "OK" : "LOW"),
+          }))
+        : [{
+            product: "No inventory records",
+            sku: "",
+            stockKg: 0,
+            fullBags: 0,
+            remainingKg: 0,
+            bagWeightKg: 0,
+            thresholdKg: 0,
+            status: "N/A",
+          }];
+
+      const safeBranch = (branchName || `branch-${branchId}`)
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, "-");
+      const generatedDate = new Date().toISOString().slice(0, 10);
+
+      const options = {
+        filename: `branch-inventory-${safeBranch}-${generatedDate}.${format === "excel" ? "xlsx" : "pdf"}`,
+        title: "Branch Inventory Report",
+        subtitle: `Branch: ${branchName || data.branch_id} | Generated: ${new Date().toLocaleString()}`,
+        sheetName: "Branch Inventory",
+        summary: [
+          { label: "Branch", value: branchName || data.branch_id },
+          { label: "Total Stock (kg)", value: Number(data.total_stock_kg || 0).toFixed(3) },
+          { label: "Low Stock Items", value: data.low_stock_items || 0 },
+          { label: "Products Listed", value: items.length },
+        ],
+        columns: [
+          { label: "Product", value: (row) => row.product, width: 30 },
+          { label: "SKU", value: (row) => row.sku, width: 16 },
+          { label: "Stock (kg)", value: (row) => row.stockKg, width: 14 },
+          { label: "Full Bags", value: (row) => row.fullBags, width: 12 },
+          { label: "Remaining (kg)", value: (row) => row.remainingKg, width: 16 },
+          { label: "Bag Weight (kg)", value: (row) => row.bagWeightKg, width: 16 },
+          { label: "Threshold (kg)", value: (row) => row.thresholdKg, width: 16 },
+          { label: "Status", value: (row) => row.status, width: 12 },
+        ],
+        rows,
+      };
+
+      if (format === "excel") exportToExcel(options);
+      else exportToPDF(options);
+
+      showToast(`Branch inventory exported to ${format === "excel" ? "Excel" : "PDF"} successfully`);
+    } catch (exportError) {
+      console.error("Branch inventory export failed:", exportError);
+      showToast(exportError.message || "Failed to export branch inventory", "error");
+    } finally {
+      setExporting(false);
+    }
+  };
+
   /* ================= UI ================= */
 
   if (loading) return <div className="muted">Loading inventory…</div>;
@@ -83,17 +161,43 @@ export default function AdminBranchInventory({ branchId }) {
 
   return (
     <>
+      {toast && (
+        <div
+          role="status"
+          style={{
+            position: "fixed",
+            top: 20,
+            right: 20,
+            zIndex: 9999,
+            padding: "12px 18px",
+            borderRadius: 8,
+            background: toast.type === "success" ? "#059669" : "#dc2626",
+            color: "#fff",
+            boxShadow: "0 4px 12px rgba(0,0,0,0.15)",
+          }}
+        >
+          {toast.message}
+        </div>
+      )}
+
       {/* ================= SUMMARY ================= */}
       <div className="grid grid-3" style={{ marginTop: 20 }}>
         <StatCard label="Total Stock Units in kg" value={data.total_stock_kg}  />
         <StatCard label="Low Stock Items" value={data.low_stock_items} />
-        <StatCard label="Branch ID" value={data.branch_id} />
+        <StatCard label="Branch" value={branchName || data.branch_id} />
       </div>
 
       {/* ================= INVENTORY TABLE ================= */}
       <div className="card" style={{ marginTop: 20 }}>
-        <div style={{ fontWeight: 900, marginBottom: 10 }}>
-          Branch Inventory
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, flexWrap: "wrap", marginBottom: 10 }}>
+          <div style={{ fontWeight: 900 }}>
+            Branch Inventory — {branchName || `Branch ${data.branch_id}`}
+          </div>
+          <ExportMenu
+            exporting={exporting}
+            onExportExcel={() => handleExport("excel")}
+            onExportPDF={() => handleExport("pdf")}
+          />
         </div>
 
         {data.items.length === 0 ? (

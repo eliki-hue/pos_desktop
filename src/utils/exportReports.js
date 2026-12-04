@@ -41,39 +41,57 @@ export const fetchAllPages = async (getList, params = {}, pageSize = 100) => {
   return allRows;
 };
 
-export const exportToExcel = ({ filename, sheetName, title, columns, rows }) => {
+export const exportToExcel = ({ filename, sheetName, title, subtitle, summary = [], columns, rows }) => {
   if (!rows.length) throw new Error('There are no records to export.');
+  const summaryRows = summary.map(({ label, value }) => [label, safeSpreadsheetValue(String(value ?? ''))]);
+  const headerRow = 4 + summaryRows.length;
   const worksheet = XLSX.utils.aoa_to_sheet([
     [title],
-    [`Generated: ${new Date().toLocaleString()}`],
+    [subtitle || `Generated: ${new Date().toLocaleString()}`],
+    ...summaryRows,
+    [],
     columns.map((column) => column.label),
     ...rows.map((row) => columns.map((column) => safeSpreadsheetValue(column.value(row))))
   ]);
   worksheet['!cols'] = columns.map((column) => ({ wch: column.width || Math.max(14, column.label.length + 2) }));
-  worksheet['!autofilter'] = { ref: `A3:${XLSX.utils.encode_col(columns.length - 1)}${rows.length + 3}` };
+  worksheet['!autofilter'] = { ref: `A${headerRow}:${XLSX.utils.encode_col(columns.length - 1)}${rows.length + headerRow}` };
 
   const workbook = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(workbook, worksheet, sheetName.slice(0, 31));
   XLSX.writeFile(workbook, filename, { compression: true });
 };
 
-export const exportToPDF = ({ filename, title, subtitle, columns, rows }) => {
+export const exportToPDF = ({ filename, title, subtitle, summary = [], columns, rows }) => {
   if (!rows.length) throw new Error('There are no records to export.');
   const doc = new jsPDF({ orientation: columns.length > 7 ? 'landscape' : 'portrait', unit: 'mm', format: 'a4' });
   doc.setFontSize(16);
   doc.text(title, 14, 16);
   doc.setFontSize(9);
   doc.setTextColor(100);
-  doc.text(subtitle || `Generated: ${new Date().toLocaleString()}`, 14, 22);
+  const subtitleLines = doc.splitTextToSize(subtitle || `Generated: ${new Date().toLocaleString()}`, doc.internal.pageSize.getWidth() - 28);
+  doc.text(subtitleLines, 14, 22);
+
+  let startY = 22 + subtitleLines.length * 4 + 3;
+  if (summary.length) {
+    autoTable(doc, {
+      startY,
+      body: summary.map(({ label, value }) => [label, String(value ?? '')]),
+      theme: 'plain',
+      styles: { fontSize: 9, cellPadding: 1.5 },
+      columnStyles: { 0: { fontStyle: 'bold', cellWidth: 42 } },
+      margin: { left: 14, right: 14 },
+    });
+    startY = doc.lastAutoTable.finalY + 5;
+  }
 
   autoTable(doc, {
-    startY: 28,
+    startY,
     head: [columns.map((column) => column.label)],
     body: rows.map((row) => columns.map((column) => String(column.value(row) ?? ''))),
     theme: 'striped',
     styles: { fontSize: columns.length > 7 ? 7 : 8, cellPadding: 2, overflow: 'linebreak' },
     headStyles: { fillColor: [31, 78, 121], textColor: 255 },
-    margin: { top: 28, right: 10, bottom: 15, left: 10 },
+    margin: { top: 12, right: 10, bottom: 15, left: 10 },
     didDrawPage: () => {
       const pageCount = doc.internal.getNumberOfPages();
       doc.setFontSize(8);

@@ -18,6 +18,8 @@ import {
 } from 'lucide-react';
 import { purchaseAPI } from '../../services/api';
 import { formatCurrency, formatDate, formatDateTime } from '../../utils/formatters';
+import ExportMenu from '../Common/ExportMenu';
+import { exportToExcel, exportToPDF } from '../../utils/exportReports';
 import PaymentModal from './PaymentModal';
 import PaymentHistoryTable from './PaymentHistory'
 
@@ -29,6 +31,7 @@ const PurchaseDetail = () => {
   const [activeTab, setActiveTab] = useState('items');
   const [error, setError] = useState(null);
   const [showPaymentModal, setShowPaymentModal] = useState(false);
+  const [exporting, setExporting] = useState(false);
   const [toast, setToast] = useState(null);
 
   useEffect(() => {
@@ -70,6 +73,87 @@ const PurchaseDetail = () => {
     await fetchPurchaseDetail();
     showToast('Payment added successfully!', 'success');
     setActiveTab('payments');
+  };
+
+  const handleExport = (format) => {
+    if (!purchase || exporting) return;
+
+    setExporting(true);
+    try {
+      const itemRows = (purchase.items || []).map((item) => ({
+        type: 'ITEM',
+        date: purchase.purchase_date,
+        description: item.product_name || 'Unnamed product',
+        unit: item.unit || '',
+        quantity: Number(item.quantity || 0),
+        unitPrice: Number(item.unit_price || 0),
+        paymentMethod: '',
+        reference: '',
+        amount: Number(item.total_price || 0),
+        status: item.status || '',
+      }));
+      const paymentRows = (purchase.payments || []).map((payment) => ({
+        type: 'PAYMENT',
+        date: payment.created_at,
+        description: payment.notes || 'Purchase payment',
+        unit: '',
+        quantity: '',
+        unitPrice: '',
+        paymentMethod: payment.payment_method || '',
+        reference: payment.reference || '',
+        amount: Number(payment.amount || 0),
+        status: payment.status || '',
+      }));
+      const rows = [...itemRows, ...paymentRows];
+      if (!rows.length) throw new Error('There are no purchase items or payments to export.');
+
+      const columns = [
+        { label: 'Record Type', value: (row) => row.type, width: 14 },
+        { label: 'Date', value: (row) => row.date ? new Date(row.date).toLocaleString() : '', width: 20 },
+        { label: 'Description', value: (row) => row.description, width: 30 },
+        { label: 'Unit', value: (row) => row.unit, width: 12 },
+        { label: 'Quantity', value: (row) => row.quantity, width: 12 },
+        { label: 'Unit Price', value: (row) => row.unitPrice, width: 15 },
+        { label: 'Payment Method', value: (row) => row.paymentMethod, width: 18 },
+        { label: 'Reference', value: (row) => row.reference, width: 22 },
+        { label: 'Amount', value: (row) => row.amount, width: 16 },
+        { label: 'Status', value: (row) => row.status, width: 16 },
+      ];
+      const purchaseNumber = String(purchase.purchase_number || id).replace(/[^a-zA-Z0-9_-]/g, '_');
+      const date = new Date().toISOString().slice(0, 10);
+      const options = {
+        filename: `purchase-${purchaseNumber}-${date}.${format === 'excel' ? 'xlsx' : 'pdf'}`,
+        title: 'Purchase Detail Report',
+        subtitle: [
+          `Purchase: ${purchase.purchase_number || id}`,
+          `Supplier: ${purchase.supplier?.name || 'N/A'}`,
+          `Branch: ${purchase.branch_name || 'N/A'}`,
+          `Purchase Date: ${formatDate(purchase.purchase_date)}`,
+          `Status: ${purchase.status || 'N/A'}`,
+          `Total: ${formatCurrency(purchase.total_amount)}`,
+          `Paid: ${formatCurrency(purchase.amount_paid)}`,
+          `Balance: ${formatCurrency(purchase.balance)}`,
+          `Generated: ${new Date().toLocaleString()}`,
+        ].join(' | '),
+        sheetName: 'Purchase Detail',
+        summary: [
+          { label: 'Purchase Total', value: formatCurrency(purchase.total_amount) },
+          { label: 'Amount Paid', value: formatCurrency(purchase.amount_paid) },
+          { label: 'Remaining Balance', value: formatCurrency(purchase.balance) },
+        ],
+        columns,
+        rows,
+      };
+
+      if (format === 'excel') exportToExcel(options);
+      else exportToPDF(options);
+      showToast(`Purchase exported to ${format === 'excel' ? 'Excel' : 'PDF'} successfully`, 'success');
+    } catch (exportError) {
+      console.error('Purchase detail export failed:', exportError);
+      showToast(exportError.message || 'Failed to export purchase details', 'error');
+    } finally {
+      setExporting(false);
+    }
   };
 
   // Status badge component
@@ -234,10 +318,10 @@ const PurchaseDetail = () => {
   const paymentCount = purchase.payments?.length || 0;
 
   return (
-    <div>
+    <div className="purchase-detail-print">
       {/* Toast Notification */}
       {toast && (
-        <div style={{
+        <div className="no-print" style={{
           position: 'fixed',
           top: 20,
           right: 20,
@@ -258,7 +342,7 @@ const PurchaseDetail = () => {
         <div style={{ display: 'flex', alignItems: 'center', gap: 16 }}>
           <button
             onClick={() => navigate('/purchases')}
-            className="btn outline"
+            className="btn outline no-print"
             style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '8px 16px' }}
           >
             <ArrowLeft style={{ width: 18, height: 18 }} />
@@ -276,7 +360,7 @@ const PurchaseDetail = () => {
           </div>
         </div>
         
-        <div style={{ display: 'flex', gap: 12 }}>
+        <div className="no-print" style={{ display: 'flex', gap: 12 }}>
           {purchase.status === 'DRAFT' && (
             <>
               <button
@@ -307,7 +391,12 @@ const PurchaseDetail = () => {
               Add Payment {paymentCount > 0 ? `(Installment #${paymentCount + 1})` : ''}
             </button>
           )}
-          <button className="btn outline" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          <ExportMenu
+            exporting={exporting}
+            onExportExcel={() => handleExport('excel')}
+            onExportPDF={() => handleExport('pdf')}
+          />
+          <button className="btn outline" onClick={() => window.print()} style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
             <Printer style={{ width: 16, height: 16 }} />
             Print
           </button>
@@ -348,7 +437,7 @@ const PurchaseDetail = () => {
 
       {/* Tabs */}
       <div className="card" style={{ padding: 0, overflow: 'hidden' }}>
-        <div style={{ display: 'flex', gap: 24, padding: '0 20px', borderBottom: '1px solid #e5e7eb', backgroundColor: '#f9fafb' }}>
+        <div className="no-print" style={{ display: 'flex', gap: 24, padding: '0 20px', borderBottom: '1px solid #e5e7eb', backgroundColor: '#f9fafb' }}>
           <button
             onClick={() => setActiveTab('items')}
             style={{
@@ -456,7 +545,7 @@ const PurchaseDetail = () => {
                 <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 20 }}>
                   <button
                     onClick={() => setShowPaymentModal(true)}
-                    className="btn btn-primary"
+                    className="btn btn-primary no-print"
                     style={{ display: 'flex', alignItems: 'center', gap: 8 }}
                   >
                     <Plus style={{ width: 16, height: 16 }} />
@@ -502,11 +591,13 @@ const PurchaseDetail = () => {
 
       {/* Payment Modal */}
       {showPaymentModal && (
-        <PaymentModal
-          purchase={purchase}
-          onClose={() => setShowPaymentModal(false)}
-          onSuccess={handlePaymentSuccess}
-        />
+        <div className="no-print">
+          <PaymentModal
+            purchase={purchase}
+            onClose={() => setShowPaymentModal(false)}
+            onSuccess={handlePaymentSuccess}
+          />
+        </div>
       )}
 
       <style>
@@ -544,6 +635,58 @@ const PurchaseDetail = () => {
             to {
               transform: translateX(0);
               opacity: 1;
+            }
+          }
+
+          @media print {
+            @page {
+              size: A4 landscape;
+              margin: 12mm;
+            }
+
+            body * {
+              visibility: hidden !important;
+            }
+
+            .purchase-detail-print,
+            .purchase-detail-print * {
+              visibility: visible !important;
+            }
+
+            .purchase-detail-print {
+              position: absolute !important;
+              inset: 0 auto auto 0 !important;
+              width: 100% !important;
+              margin: 0 !important;
+              padding: 0 !important;
+              background: #fff !important;
+              color: #111827 !important;
+            }
+
+            .purchase-detail-print .no-print {
+              display: none !important;
+            }
+
+            .purchase-detail-print .card {
+              box-shadow: none !important;
+              break-inside: avoid;
+            }
+
+            .purchase-detail-print table {
+              width: 100% !important;
+              min-width: 0 !important;
+              border-collapse: collapse !important;
+            }
+
+            .purchase-detail-print tr {
+              break-inside: avoid;
+            }
+
+            .purchase-detail-print th,
+            .purchase-detail-print td {
+              color: #111827 !important;
+              -webkit-print-color-adjust: exact;
+              print-color-adjust: exact;
             }
           }
         `}
