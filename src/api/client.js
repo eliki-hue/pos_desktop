@@ -12,3 +12,11 @@ export const api = axios.create({
     "X-Requested-With": "XMLHttpRequest",
   },
 });
+
+// Signal successful requests from the main application API client too.
+api.interceptors.response.use((response) => {
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new Event("pos-api-reachable"));
+  }
+  return response;
+});
