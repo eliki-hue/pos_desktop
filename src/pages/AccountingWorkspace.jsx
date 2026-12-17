@@ -9,12 +9,15 @@ import AccountingOperations from "./AccountingOperations";
 
 const TABS = [
   { id: "overview", label: "Overview", icon: Activity },
-  { id: "accounts", label: "Chart of Accounts", icon: BookOpen },
-  { id: "journals", label: "Journal Entries", icon: BookOpen },
-  { id: "reports", label: "Financial Reports", icon: FileBarChart2 },
   { id: "expenses", label: "Expenses", icon: Wallet },
-  { id: "periods", label: "Fiscal Periods", icon: CalendarDays },
-  { id: "operations", label: "Accounting Operations", icon: Landmark },
+  { id: "operations", label: "More Finance", icon: Landmark },
+  { id: "reports", label: "Reports", icon: FileBarChart2 },
+];
+
+const ADVANCED_TABS = [
+  { id: "accounts", label: "Chart of Accounts" },
+  { id: "journals", label: "Journal Entries" },
+  { id: "periods", label: "Financial Periods" },
 ];
 
 const today = () => new Date().toISOString().slice(0, 10);
@@ -64,7 +67,8 @@ function Metric({ label, value, hint, icon: Icon }) {
 
 export default function AccountingWorkspace() {
   const [searchParams, setSearchParams] = useSearchParams();
-  const activeTab = TABS.some((tab) => tab.id === searchParams.get("tab")) ? searchParams.get("tab") : "overview";
+  const requestedTab = searchParams.get("tab");
+  const activeTab = [...TABS, ...ADVANCED_TABS].some((tab) => tab.id === requestedTab) ? requestedTab : "overview";
   const [branches, setBranches] = useState([]);
   const [branchId, setBranchId] = useState("");
   const [startDate, setStartDate] = useState(monthStart);
@@ -78,7 +82,7 @@ export default function AccountingWorkspace() {
   const [trialBalance, setTrialBalance] = useState([]);
   const [incomeStatement, setIncomeStatement] = useState(null);
   const [balanceSheet, setBalanceSheet] = useState(null);
-  const [reportType, setReportType] = useState("trial-balance");
+  const [reportType, setReportType] = useState("income-statement");
   const [expenseFormOpen, setExpenseFormOpen] = useState(false);
   const [periodFormOpen, setPeriodFormOpen] = useState(false);
   const [expenseForm, setExpenseForm] = useState({ category: "", expense_date: today(), due_date: "", payee: "", description: "", reference: "", amount: "" });
@@ -183,24 +187,36 @@ export default function AccountingWorkspace() {
   };
 
   const currencyColumn = (key, label) => ({ key, label, align: "right", render: (row) => money(row[key]) });
-  const pageTitle = TABS.find((tab) => tab.id === activeTab)?.label || "Accounting";
+  const pageTitle = [...TABS, ...ADVANCED_TABS].find((tab) => tab.id === activeTab)?.label || "Business Finance";
 
-  return <AppLayout title="Accounting" subtitle="Double-entry financial management">
+  return <AppLayout title="Business Finance" subtitle="Understand and manage your business finances">
     <div style={styles.page}>
       <div style={styles.header}>
-        <div><h1 style={styles.title}>Accounting</h1><div style={styles.muted}>Financial records, journals and management reports</div></div>
+        <div><h1 style={styles.title}>Business Finance</h1><div style={styles.muted}>See how your business is performing and manage its money</div></div>
         <div style={{ display: "flex", gap: 9, flexWrap: "wrap" }}>
           <select aria-label="Branch" value={branchId} onChange={(event) => setBranchId(event.target.value)} style={{ ...styles.input, width: 190 }}><option value="">All permitted branches</option>{branches.map((branch) => <option key={branch.id} value={branch.id}>{branch.name}</option>)}</select>
           <button type="button" style={styles.secondary} onClick={loadData} disabled={loading}><RefreshCw size={15} /> Refresh</button>
         </div>
       </div>
-      <div style={styles.tabs} role="tablist" aria-label="Accounting sections">
+      <div style={styles.tabs} role="tablist" aria-label="Business finance sections">
         {TABS.map(({ id, label, icon: Icon }) => <button type="button" key={id} role="tab" aria-selected={activeTab === id} style={styles.tab(activeTab === id)} onClick={() => setSearchParams({ tab: id })}><Icon size={16} />{label}</button>)}
+        <label style={{ display: "inline-flex", alignItems: "center" }}>
+          <span className="sr-only">Advanced accounting</span>
+          <select
+            aria-label="Advanced accounting"
+            value={ADVANCED_TABS.some((tab) => tab.id === activeTab) ? activeTab : ""}
+            onChange={(event) => event.target.value && setSearchParams({ tab: event.target.value })}
+            style={{ ...styles.input, width: 205, fontWeight: 700 }}
+          >
+            <option value="">Advanced accounting…</option>
+            {ADVANCED_TABS.map((tab) => <option key={tab.id} value={tab.id}>{tab.label}</option>)}
+          </select>
+        </label>
       </div>
       {(activeTab === "overview" || activeTab === "reports") && <div style={{ ...styles.card, display: "flex", alignItems: "end", gap: 12, flexWrap: "wrap" }}>
         <div><label style={styles.label}>From</label><input type="date" value={startDate} onChange={(event) => setStartDate(event.target.value)} style={styles.input} /></div>
         <div><label style={styles.label}>To / As at</label><input type="date" value={endDate} onChange={(event) => setEndDate(event.target.value)} style={styles.input} /></div>
-        {activeTab === "reports" && <div><label style={styles.label}>Report</label><select value={reportType} onChange={(event) => setReportType(event.target.value)} style={styles.input}><option value="trial-balance">Trial Balance</option><option value="income-statement">Income Statement</option><option value="balance-sheet">Balance Sheet</option></select></div>}
+        {activeTab === "reports" && <div><label style={styles.label}>Report</label><select value={reportType} onChange={(event) => setReportType(event.target.value)} style={styles.input}><option value="income-statement">Profit &amp; Loss</option><option value="balance-sheet">Business Financial Position</option><option value="trial-balance">Trial Balance (advanced)</option></select></div>}
         <button type="button" style={styles.button} onClick={loadData} disabled={loading}>Run report</button>
       </div>}
       {loading && <div style={{ color: "#64748b", fontSize: 13 }}>Loading {pageTitle.toLowerCase()}…</div>}
@@ -217,7 +233,19 @@ export default function AccountingWorkspace() {
           <div style={styles.card}><div style={styles.label}>Equity</div><strong style={{ fontSize: 20 }}>{money(balanceSheet?.equity)}</strong></div>
           <div style={styles.card}><div style={styles.label}>Liabilities + Equity</div><strong style={{ fontSize: 20 }}>{money(balanceSheet?.liabilities_and_equity)}</strong></div>
         </div>
-        <section style={styles.card}><h3 style={{ margin: "0 0 12px" }}>Trial balance snapshot</h3><Table columns={[{ key: "account__code", label: "Code" }, { key: "account__name", label: "Account" }, { key: "account__account_type", label: "Type" }, currencyColumn("debits", "Debits"), currencyColumn("credits", "Credits"), currencyColumn("balance", "Balance")]} rows={trialBalance.slice(0, 8)} /></section>
+        <section style={styles.card}>
+          <h3 style={{ margin: "0 0 12px" }}>How your business is performing</h3>
+          {[
+            ["Sales and other income", incomeStatement?.revenue],
+            ["Business expenses", incomeStatement?.expenses],
+            ["Profit after expenses", incomeStatement?.net_profit],
+          ].map(([label, value]) => (
+            <div key={label} style={{ display: "flex", justifyContent: "space-between", gap: 12, padding: "13px 2px", borderBottom: "1px solid #eef2f7", fontWeight: label === "Profit after expenses" ? 850 : 600 }}>
+              <span>{label}</span><span>{money(value)}</span>
+            </div>
+          ))}
+          <div style={styles.muted}>Figures are based on transactions posted to the accounting records for the selected period.</div>
+        </section>
       </>}
 
       {activeTab === "accounts" && <section style={styles.card}><h3 style={{ margin: "0 0 12px" }}>Chart of accounts</h3><Table columns={[{ key: "code", label: "Code" }, { key: "name", label: "Account name" }, { key: "account_type", label: "Type" }, { key: "normal_balance", label: "Normal balance" }, { key: "is_active", label: "Status", render: (row) => row.is_active ? "Active" : "Inactive" }, { key: "allow_posting", label: "Posting", render: (row) => row.allow_posting ? "Allowed" : "Disabled" }]} rows={accounts} /></section>}
@@ -225,11 +253,11 @@ export default function AccountingWorkspace() {
       {activeTab === "journals" && <section style={styles.card}><h3 style={{ margin: "0 0 12px" }}>Journal entries <span style={{ color: "#64748b", fontSize: 12, fontWeight: 500 }}>(latest 200)</span></h3><Table columns={[{ key: "entry_number", label: "Entry" }, { key: "entry_date", label: "Date" }, { key: "description", label: "Description" }, { key: "reference", label: "Reference" }, { key: "status", label: "Status", render: (row) => <span style={{ fontWeight: 750, color: row.status === "POSTED" ? "#15803d" : row.status === "REVERSED" ? "#b45309" : "#64748b" }}>{row.status}</span> }, { key: "lines", label: "Lines", render: (row) => row.lines?.length ?? 0 }, { key: "actions", label: "Actions", render: (row) => row.status === "POSTED" ? <button type="button" style={styles.secondary} onClick={() => reverseJournal(row)}>Reverse</button> : "—" }]} rows={journals} /></section>}
 
       {activeTab === "reports" && reportType === "trial-balance" && <section style={styles.card}><h3 style={{ margin: "0 0 12px" }}>Trial balance</h3><Table columns={[{ key: "account__code", label: "Code" }, { key: "account__name", label: "Account" }, { key: "account__account_type", label: "Type" }, currencyColumn("debits", "Debits"), currencyColumn("credits", "Credits"), currencyColumn("balance", "Net balance")]} rows={trialBalance} /></section>}
-      {activeTab === "reports" && reportType === "income-statement" && <section style={styles.card}><h3 style={{ margin: "0 0 16px" }}>Income statement</h3>{[["Revenue", incomeStatement?.revenue], ["Expenses", incomeStatement?.expenses], ["Net profit", incomeStatement?.net_profit]].map(([label, value]) => <div key={label} style={{ display: "flex", justifyContent: "space-between", padding: "13px 2px", borderBottom: "1px solid #eef2f7", fontWeight: label === "Net profit" ? 850 : 600 }}><span>{label}</span><span>{money(value)}</span></div>)}</section>}
-      {activeTab === "reports" && reportType === "balance-sheet" && <section style={styles.card}><h3 style={{ margin: "0 0 16px" }}>Balance sheet as at {endDate}</h3>{[["Assets", balanceSheet?.assets], ["Liabilities", balanceSheet?.liabilities], ["Equity", balanceSheet?.equity], ["Liabilities and equity", balanceSheet?.liabilities_and_equity]].map(([label, value]) => <div key={label} style={{ display: "flex", justifyContent: "space-between", padding: "13px 2px", borderBottom: "1px solid #eef2f7", fontWeight: 700 }}><span>{label}</span><span>{money(value)}</span></div>)}</section>}
+      {activeTab === "reports" && reportType === "income-statement" && <section style={styles.card}><h3 style={{ margin: "0 0 16px" }}>Profit &amp; Loss</h3>{[["Revenue", incomeStatement?.revenue], ["Expenses", incomeStatement?.expenses], ["Net profit", incomeStatement?.net_profit]].map(([label, value]) => <div key={label} style={{ display: "flex", justifyContent: "space-between", padding: "13px 2px", borderBottom: "1px solid #eef2f7", fontWeight: label === "Net profit" ? 850 : 600 }}><span>{label}</span><span>{money(value)}</span></div>)}</section>}
+      {activeTab === "reports" && reportType === "balance-sheet" && <section style={styles.card}><h3 style={{ margin: "0 0 16px" }}>Business Financial Position as at {endDate}</h3>{[["Assets", balanceSheet?.assets], ["Liabilities", balanceSheet?.liabilities], ["Equity", balanceSheet?.equity], ["Liabilities and equity", balanceSheet?.liabilities_and_equity]].map(([label, value]) => <div key={label} style={{ display: "flex", justifyContent: "space-between", padding: "13px 2px", borderBottom: "1px solid #eef2f7", fontWeight: 700 }}><span>{label}</span><span>{money(value)}</span></div>)}</section>}
 
       {activeTab === "expenses" && <section style={styles.card}>
-        <div style={{ display: "flex", justifyContent: "space-between", gap: 12, alignItems: "center", flexWrap: "wrap", marginBottom: 12 }}><div><h3 style={{ margin: 0 }}>Expense management</h3><div style={styles.muted}>Create draft expenses, approve them and record settlement.</div></div><button type="button" style={styles.button} onClick={() => setExpenseFormOpen((open) => !open)}><Plus size={16} /> Record expense</button></div>
+        <div style={{ display: "flex", justifyContent: "space-between", gap: 12, alignItems: "center", flexWrap: "wrap", marginBottom: 12 }}><div><h3 style={{ margin: 0 }}>Expense management</h3><div style={styles.muted}>Record business spending, review it and record payments.</div></div><button type="button" style={styles.button} onClick={() => setExpenseFormOpen((open) => !open)}><Plus size={16} /> Add an expense</button></div>
         {expenseFormOpen && <form onSubmit={createExpense} style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(170px,1fr))", gap: 11, padding: 14, background: "#f8fafc", borderRadius: 10, marginBottom: 16 }}>
           <div><label style={styles.label}>Category *</label><select required value={expenseForm.category} onChange={(e) => setExpenseForm({ ...expenseForm, category: e.target.value })} style={styles.input}><option value="">Select category</option>{categories.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></div>
           <div><label style={styles.label}>Expense date *</label><input required type="date" value={expenseForm.expense_date} onChange={(e) => setExpenseForm({ ...expenseForm, expense_date: e.target.value })} style={styles.input} /></div>

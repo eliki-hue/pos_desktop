@@ -196,9 +196,23 @@ export default function App() {
           }
         >
           <Route index element={<PurchaseList />} />
-          <Route path="new" element={<PurchaseForm />} />
+          <Route
+            path="new"
+            element={
+              <RequireRole allowedRoles={["MANAGER", "ADMIN"]}>
+                <PurchaseForm />
+              </RequireRole>
+            }
+          />
           <Route path=":id" element={<PurchaseDetail />} />
-          <Route path=":id/edit" element={<PurchaseForm isEdit={true} />} />
+          <Route
+            path=":id/edit"
+            element={
+              <RequireRole allowedRoles={["MANAGER", "ADMIN"]}>
+                <PurchaseForm isEdit={true} />
+              </RequireRole>
+            }
+          />
 
           
         </Route>

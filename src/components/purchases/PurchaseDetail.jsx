@@ -22,10 +22,13 @@ import ExportMenu from '../Common/ExportMenu';
 import { exportToExcel, exportToPDF } from '../../utils/exportReports';
 import PaymentModal from './PaymentModal';
 import PaymentHistoryTable from './PaymentHistory'
+import { useAuth } from '../../auth/AuthContext';
 
 const PurchaseDetail = () => {
   const { id } = useParams();
   const navigate = useNavigate();
+  const { user } = useAuth();
+  const isAccountant = (user?.role || '').toUpperCase() === 'ACCOUNTANT';
   const [purchase, setPurchase] = useState(null);
   const [loading, setLoading] = useState(true);
   const [activeTab, setActiveTab] = useState('items');
@@ -361,7 +364,7 @@ const PurchaseDetail = () => {
         </div>
         
         <div className="no-print" style={{ display: 'flex', gap: 12 }}>
-          {purchase.status === 'DRAFT' && (
+          {purchase.status === 'DRAFT' && !isAccountant && (
             <>
               <button
                 onClick={() => navigate(`/purchases/${id}/edit`)}

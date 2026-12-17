@@ -604,19 +604,19 @@ export default function Sidebar() {
           </div>
 
           <NavLink
-            to="/accounting"
-            style={linkStyle}
-          >
-            <BookOpen size={20} />
-            <span>Double-Entry Accounting</span>
-          </NavLink>
-
-          <NavLink
             to="/accountant/dashboard"
             style={linkStyle}
           >
             <Calculator size={20} />
-            <span>Accountant Dashboard</span>
+            <span>Performance Dashboard</span>
+          </NavLink>
+
+          <NavLink
+            to="/accounting"
+            style={linkStyle}
+          >
+            <BookOpen size={20} />
+            <span>Business Finance</span>
           </NavLink>
 
           <NavLink

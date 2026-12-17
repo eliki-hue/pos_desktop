@@ -12,9 +12,12 @@ import { formatCurrency, formatDate } from '../../utils/formatters';
 import toast from 'react-hot-toast';
 import ExportMenu from '../Common/ExportMenu';
 import { fetchAllPages, exportToExcel, exportToPDF } from '../../utils/exportReports';
+import { useAuth } from '../../auth/AuthContext';
 
 const PurchaseList = () => {
   const navigate = useNavigate();
+  const { user } = useAuth();
+  const isAccountant = (user?.role || '').toUpperCase() === 'ACCOUNTANT';
   const [purchases, setPurchases] = useState([]);
   const [loading, setLoading] = useState(true);
   const [stats, setStats] = useState(null);
@@ -185,14 +188,16 @@ const PurchaseList = () => {
             <RefreshCw style={{ width: 16, height: 16 }} />
             Refresh
           </button>
-          <button 
-            className="btn btn-primary" 
-            onClick={() => navigate('/purchases/new')}
-            style={{ display: 'flex', alignItems: 'center', gap: 8 }}
-          >
-            <Plus style={{ width: 16, height: 16 }} />
-            New Purchase Order
-          </button>
+          {!isAccountant && (
+            <button
+              className="btn btn-primary"
+              onClick={() => navigate('/purchases/new')}
+              style={{ display: 'flex', alignItems: 'center', gap: 8 }}
+            >
+              <Plus style={{ width: 16, height: 16 }} />
+              New Purchase Order
+            </button>
+          )}
         </div>
       </div>
 
@@ -399,7 +404,7 @@ const PurchaseList = () => {
                             <CreditCard style={{ width: 14, height: 14 }} />
                           </button>
                         )}
-                        {purchase.status === 'DRAFT' && (
+                        {purchase.status === 'DRAFT' && !isAccountant && (
                           <>
                             <button
                               onClick={() => navigate(`/purchases/${purchase.id}/edit`)}
@@ -591,14 +596,16 @@ const PurchaseList = () => {
                 </div>
                 <h3 style={{ fontSize: 18, fontWeight: 500, color: '#374151', marginBottom: 8 }}>No purchases found</h3>
                 <p style={{ color: '#6b7280', marginBottom: 20 }}>Get started by creating your first purchase order</p>
-                <button
-                  className="btn btn-primary"
-                  onClick={() => navigate('/purchases/new')}
-                  style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}
-                >
-                  <Plus style={{ width: 16, height: 16 }} />
-                  New Purchase Order
-                </button>
+                {!isAccountant && (
+                  <button
+                    className="btn btn-primary"
+                    onClick={() => navigate('/purchases/new')}
+                    style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}
+                  >
+                    <Plus style={{ width: 16, height: 16 }} />
+                    New Purchase Order
+                  </button>
+                )}
               </div>
             )}
           </>
