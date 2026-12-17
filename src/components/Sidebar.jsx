@@ -3,6 +3,7 @@ import { NavLink } from "react-router-dom";
 import {
   LayoutDashboard,
   Calculator,
+  BookOpen,
   Package,
   ShoppingCart,
   Receipt,
@@ -603,6 +604,14 @@ export default function Sidebar() {
           </div>
 
           <NavLink
+            to="/accounting"
+            style={linkStyle}
+          >
+            <BookOpen size={20} />
+            <span>Double-Entry Accounting</span>
+          </NavLink>
+
+          <NavLink
             to="/accountant/dashboard"
             style={linkStyle}
           >
@@ -664,6 +673,13 @@ export default function Sidebar() {
             Admin
           </div>
 
+          <NavLink
+            to="/accounting"
+            style={linkStyle}
+          >
+            <BookOpen size={20} />
+            <span>Double-Entry Accounting</span>
+          </NavLink>
           <NavLink
             to="/pos-admin/dashboard"
             style={linkStyle}
